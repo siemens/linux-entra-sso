@@ -45,7 +45,7 @@ jobs:
         run: black --diff --check .
 
       - name: Run biome formatter
-        uses: docker://ghcr.io/biomejs/biome:2.6.4@sha256:4352a2ede349bc0459b8fd600c9a1ef146e36fb1ab09dc506f3fb917906f3506
+        uses: docker://ghcr.io/biomejs/biome:2.6.9@sha256:6362a89566833fe46024866a01ff44888174530a71fedb7c883afa4409e9f6f8
         with:
           args: ci
 
