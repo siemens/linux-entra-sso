@@ -10,6 +10,22 @@ const log = getLogger("platform");
 
 export class Platform {
     static SSO_URL = "https://login.microsoftonline.com";
+    /*
+     * Entra ID sign-in endpoints per national cloud: global (commercial,
+     * GCC) and US Government (GCC High, DoD). The broker derives the
+     * authority from the request URL.
+     */
+    static SSO_URLS = [
+        "https://login.microsoftonline.com",
+        "https://login.microsoftonline.us",
+    ];
+
+    /** @returns true if the URL's origin is one of the SSO endpoints */
+    static isSsoOrigin(url) {
+        return Platform.SSO_URLS.some(
+            (u) => URL.parse(u).origin === url?.origin,
+        );
+    }
 
     browser;
 
@@ -38,7 +54,7 @@ export class Platform {
          * To intercept a sub-resource request (e.g. from an iframe), the extension
          * must have access to both the requested URL and its initiator.
          */
-        this.well_known_app_filters = [Platform.SSO_URL + "/*"];
+        this.well_known_app_filters = Platform.SSO_URLS.map((u) => u + "/*");
     }
 
     /**
@@ -165,7 +181,7 @@ export class Platform {
 
         // check if we have access to the SSO url
         const permissionsToCheck = {
-            origins: [Platform.SSO_URL + "/*"],
+            origins: Platform.SSO_URLS.map((u) => u + "/*"),
         };
         const result = await chrome.permissions.contains(permissionsToCheck);
         this.sso_url_permitted = result;
