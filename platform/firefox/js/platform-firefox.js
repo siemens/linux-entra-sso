@@ -84,7 +84,7 @@ export class PlatformFirefox extends Platform {
         chrome.webRequest.onBeforeSendHeaders.addListener(
             this.#onBeforeSendHeaders.bind(this),
             {
-                urls: [Platform.SSO_URL + "/*"],
+                urls: Platform.SSO_URLS.map((u) => u + "/*"),
                 types: ["main_frame", "sub_frame"],
             },
             ["blocking", "requestHeaders"],
@@ -165,7 +165,7 @@ export class PlatformFirefox extends Platform {
         const url = URL.parse(e.url);
         if (
             url?.protocol !== "https:" ||
-            url.origin !== URL.parse(Platform.SSO_URL).origin
+            !Platform.isSsoOrigin(url)
         ) {
             return headers;
         }
