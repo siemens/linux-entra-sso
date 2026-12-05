@@ -37,6 +37,9 @@
         "cookies",
         "contextualIdentities"
     ],
-    "host_permissions": ["https://login.microsoftonline.com/*"],
+    "host_permissions": [
+        "https://login.microsoftonline.com/*",
+        "https://login.microsoftonline.us/*"
+    ],
     "optional_host_permissions": ["https://*/*"]
 }
