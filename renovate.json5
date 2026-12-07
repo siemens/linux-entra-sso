@@ -48,5 +48,15 @@
       depNameTemplate: "chrome-webstore-upload",
       datasourceTemplate: "npm",
     },
+    {
+      // keep the schema in sync with the Biome version used in CI
+      customType: "regex",
+      managerFilePatterns: ["/^biome\\.jsonc?$/"],
+      matchStrings: [
+        "https://biomejs\\.dev/schemas/(?<currentValue>[^/]+)/schema\\.json",
+      ],
+      depNameTemplate: "ghcr.io/biomejs/biome",
+      datasourceTemplate: "docker",
+    },
   ],
 }
