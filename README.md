@@ -80,6 +80,8 @@ To build the extension, perform the following steps:
 After installing the extension, you might need to manually grant the following permission:
 
 - Access your data for `https://login.microsoftonline.com`.
+- For accounts of the US Government cloud (GCC High, DoD): access your data for
+  `https://login.microsoftonline.us`. The extension asks for it when such an account is used.
 
 **No configuration is required.** The SSO is automatically enabled.
 If you want to disable the SSO for this session, click on the tray icon and select the guest account.

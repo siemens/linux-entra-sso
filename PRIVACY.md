@@ -50,6 +50,14 @@ inject the `PRT SSO Cookie` into requests targeting the login provider. To suppo
 this, we need the permission to access your data on `https://login.microsoftonline.com/`.
 This permission is (usually) requested at extension install time (required permission).
 
+Accounts of the US Government cloud (GCC High, DoD) sign in at `https://login.microsoftonline.us/`
+instead. Access to it is an optional permission, which is requested when such an account is used.
+To know which cloud an account belongs to, the public OpenID configuration of the account's tenant
+is fetched once from `https://login.microsoftonline.com/<tenant>/.well-known/openid-configuration`
+(without cookies or credentials). The resulting sign-in endpoint is stored with the account data.
+The `PRT SSO Cookie` of an account is only injected into requests to the sign-in endpoint of its
+own cloud.
+
 On Chrome and Chromium, we additionally require the `webRequest` permission. It is
 used only to observe (not block or modify) top-level and frame navigations to
 `https://login.microsoftonline.com/`, so that we can react to Entra ID requesting a
