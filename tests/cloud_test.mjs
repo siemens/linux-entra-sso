@@ -2,8 +2,9 @@
  * SPDX-License-Identifier: MPL-2.0
  * SPDX-FileCopyrightText: Copyright 2026 austride
  *
- * Checks that each account's cloud (authorization endpoint) is discovered
- * and cached, and that tokens are only injected into requests to it.
+ * Checks that each account's cloud (authorization and Graph API endpoints)
+ * is discovered and cached, that tokens are only injected into requests to
+ * its authorization endpoint, and that the Graph API of its cloud is used.
  * Run with: node tests/cloud_test.mjs
  */
 
@@ -50,7 +51,7 @@ const dir = await mkdtemp(path.join(os.tmpdir(), "entra-sso-test-"));
 await cp(path.join(root, "src"), dir, { recursive: true });
 await cp(path.join(root, "platform/firefox/js"), dir, { recursive: true });
 const load = (name) => import(pathToFileURL(path.join(dir, name)).href);
-const { discover_sso_url, PUBLIC_SSO_URL } = await load("cloud.js");
+const { discover_cloud, PUBLIC_SSO_URL } = await load("cloud.js");
 const { AccountManager, Account } = await load("account.js");
 const { PlatformFirefox } = await load("platform-firefox.js");
 await rm(dir, { recursive: true, force: true });
@@ -63,27 +64,39 @@ function check(what, got, want) {
 }
 
 const US = "https://login.microsoftonline.us";
+const PUBLIC_GRAPH = "https://graph.microsoft.com";
+const US_GRAPH = "https://graph.microsoft.us";
+const DOD_GRAPH = "https://dod-graph.microsoft.us";
 const PUBLIC_TENANT = "11111111-1111-1111-1111-111111111111";
 const US_TENANT = "22222222-2222-2222-2222-222222222222";
+const DOD_TENANT = "44444444-4444-4444-4444-444444444444";
+const PUBLIC_CLOUD = { sso_url: PUBLIC_SSO_URL, graph_url: PUBLIC_GRAPH };
+const US_CLOUD = { sso_url: US, graph_url: US_GRAPH };
 
 /* OpenID configuration as served by the global endpoint, per tenant */
 const configs = {
-    [PUBLIC_TENANT]: PUBLIC_SSO_URL,
-    [US_TENANT]: US,
-    "33333333-3333-3333-3333-333333333333": "https://login.example.com",
+    [PUBLIC_TENANT]: [PUBLIC_SSO_URL, "graph.microsoft.com"],
+    [US_TENANT]: [US, "graph.microsoft.us"],
+    [DOD_TENANT]: [US, "dod-graph.microsoft.us"],
+    "33333333-3333-3333-3333-333333333333": [
+        "https://login.example.com",
+        "graph.microsoft.com",
+    ],
+    "55555555-5555-5555-5555-555555555555": [US, "graph.example.com"],
 };
 let fetched = [];
 async function fetcher(url, options) {
     fetched.push({ url, credentials: options?.credentials });
     const tenant = new URL(url).pathname.split("/")[1];
-    const origin = configs[tenant];
-    if (!origin) return { ok: false, status: 400 };
+    if (!configs[tenant]) return { ok: false, status: 400 };
+    const [origin, msgraph_host] = configs[tenant];
     return {
         ok: true,
         status: 200,
         async json() {
             return {
                 authorization_endpoint: `${origin}/${tenant}/oauth2/authorize`,
+                msgraph_host,
             };
         },
     };
@@ -92,10 +105,14 @@ async function fetcher(url, options) {
 /* 1. discovery */
 check(
     "discover public cloud",
-    await discover_sso_url(PUBLIC_TENANT, fetcher),
-    PUBLIC_SSO_URL,
+    await discover_cloud(PUBLIC_TENANT, fetcher),
+    PUBLIC_CLOUD,
 );
-check("discover US gov cloud", await discover_sso_url(US_TENANT, fetcher), US);
+check(
+    "discover US gov cloud",
+    await discover_cloud(US_TENANT, fetcher),
+    US_CLOUD,
+);
 check("discovery asks the global endpoint without credentials", fetched[1], {
     url: `${PUBLIC_SSO_URL}/${US_TENANT}/.well-known/openid-configuration`,
     credentials: "omit",
@@ -108,21 +125,32 @@ const rejects = async (fn) => {
         return true;
     }
 };
+check("discover US gov DoD cloud", await discover_cloud(DOD_TENANT, fetcher), {
+    sso_url: US,
+    graph_url: DOD_GRAPH,
+});
 check(
     "unsupported endpoint rejected",
     await rejects(() =>
-        discover_sso_url("33333333-3333-3333-3333-333333333333", fetcher),
+        discover_cloud("33333333-3333-3333-3333-333333333333", fetcher),
+    ),
+    true,
+);
+check(
+    "unsupported Graph API endpoint rejected",
+    await rejects(() =>
+        discover_cloud("55555555-5555-5555-5555-555555555555", fetcher),
     ),
     true,
 );
 check(
     "unknown tenant rejected",
-    await rejects(() => discover_sso_url("unknown", fetcher)),
+    await rejects(() => discover_cloud("unknown", fetcher)),
     true,
 );
 check(
     "missing tenant rejected",
-    await rejects(() => discover_sso_url(undefined, fetcher)),
+    await rejects(() => discover_cloud(undefined, fetcher)),
     true,
 );
 
@@ -132,11 +160,13 @@ const brokerAccounts = () => [
     new Account({ name: "U", username: "u@x", realm: US_TENANT }),
     new Account({ name: "F", username: "f@x", realm: "unknown" }),
 ];
+const token_scopes = [];
 const broker = {
     async getAccounts() {
         return brokerAccounts();
     },
-    async acquireTokenSilently() {
+    async acquireTokenSilently(_account, scopes) {
+        token_scopes.push(scopes);
         throw new Error("no token in tests");
     },
 };
@@ -152,8 +182,12 @@ check(
 );
 check(
     "clouds resolved",
-    am.getRegistered().map((a) => a.ssoUrl()),
-    [PUBLIC_SSO_URL, US, null],
+    am.getRegistered().map((a) => [a.ssoUrl(), a.graphUrl()]),
+    [
+        [PUBLIC_SSO_URL, PUBLIC_GRAPH],
+        [US, US_GRAPH],
+        [null, null],
+    ],
 );
 fetched = [];
 await am.resolveSsoUrls(fetcher);
@@ -171,14 +205,22 @@ am = new AccountManager({ isEnabled: () => false });
 await am.restore();
 check(
     "restored from disk with cloud",
-    am.getRegistered().map((a) => a.ssoUrl()),
-    [PUBLIC_SSO_URL, US, null],
+    am.getRegistered().map((a) => [a.ssoUrl(), a.graphUrl()]),
+    [
+        [PUBLIC_SSO_URL, PUBLIC_GRAPH],
+        [US, US_GRAPH],
+        [null, null],
+    ],
 );
 await am.loadAccounts(broker);
 check(
     "broker data keeps cached cloud",
-    am.getRegistered().map((a) => a.ssoUrl()),
-    [PUBLIC_SSO_URL, US, null],
+    am.getRegistered().map((a) => [a.ssoUrl(), a.graphUrl()]),
+    [
+        [PUBLIC_SSO_URL, PUBLIC_GRAPH],
+        [US, US_GRAPH],
+        [null, null],
+    ],
 );
 
 /* a cached cloud is not reused if the account moved to another tenant */
@@ -195,6 +237,49 @@ const movedBroker = {
 };
 await am.loadAccounts(movedBroker);
 check("other tenant: cloud rediscovered", am.hasUnresolvedSsoUrls(), true);
+
+/* accounts cached without a Graph API endpoint rediscover their cloud */
+am = new AccountManager({ isEnabled: () => false });
+await am.loadAccounts({
+    ...broker,
+    async getAccounts() {
+        const a = new Account({ name: "U", username: "u@x", realm: US_TENANT });
+        a.sso_url = US;
+        return [a];
+    },
+});
+check("no Graph API endpoint: unresolved", am.hasUnresolvedSsoUrls(), true);
+
+/* Graph API tokens and requests use the Graph API of the account's cloud */
+const graph_fetches = [];
+const real_fetch = globalThis.fetch;
+globalThis.fetch = async (url, options) => {
+    if (url.includes("/.well-known/")) return fetcher(url, options);
+    graph_fetches.push(url);
+    return { ok: false, status: 404 };
+};
+am = new AccountManager({ isEnabled: () => true });
+token_scopes.length = 0;
+await am.loadAccounts({
+    ...broker,
+    async getAccounts() {
+        return [
+            new Account({ name: "U", username: "u@x", realm: US_TENANT }),
+            new Account({ name: "F", username: "f@x", realm: "unknown" }),
+        ];
+    },
+    async acquireTokenSilently(_account, scopes) {
+        token_scopes.push(scopes);
+        return { accessToken: "t", expiresOn: Date.now() + 3600 * 1000 };
+    },
+});
+check("Graph token scope of the account's cloud", token_scopes, [
+    [US_GRAPH + "/.default"],
+]);
+check("Graph request to the account's cloud", graph_fetches, [
+    US_GRAPH + "/v1.0/me/photos/48x48/$value",
+]);
+globalThis.fetch = real_fetch;
 
 /* 3. Firefox injects only into requests to the account's cloud */
 const platform = new PlatformFirefox();

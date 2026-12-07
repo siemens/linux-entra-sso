@@ -6,7 +6,7 @@
 import { getLogger, load_icon, decorate_icon } from "./utils.js";
 import { StateMachine } from "./state-machine.js";
 import { Feature } from "./settings.js";
-import { discover_sso_url } from "./cloud.js";
+import { discover_cloud } from "./cloud.js";
 
 const log = getLogger("accounts");
 
@@ -103,6 +103,8 @@ export class Account {
     access_token_exp = 0;
     /* authorization endpoint of the account's cloud; null => not discovered */
     sso_url = null;
+    /* Graph API endpoint of the account's cloud; null => not discovered */
+    graph_url = null;
 
     constructor(broker_obj) {
         this.#broker_obj = { ...broker_obj };
@@ -123,6 +125,15 @@ export class Account {
 
     ssoUrl() {
         return this.sso_url;
+    }
+
+    graphUrl() {
+        return this.graph_url;
+    }
+
+    /* the cloud of the account is known */
+    hasCloud() {
+        return !!(this.sso_url && this.graph_url);
     }
 
     brokerObject() {
@@ -177,6 +188,7 @@ export class Account {
             active: this.active,
             avatar: this.avatar,
             sso_url: this.sso_url,
+            graph_url: this.graph_url,
         };
         if (with_secrets) {
             serial.access_token = this.access_token;
@@ -190,6 +202,7 @@ export class Account {
         acc.active = serial.active;
         acc.avatar = serial.avatar ?? null;
         acc.sso_url = serial.sso_url ?? null;
+        acc.graph_url = serial.graph_url ?? null;
         acc.access_token = serial.access_token ?? null;
         acc.access_token_exp = serial.access_token_exp ?? 0;
         return acc;
@@ -356,12 +369,13 @@ export class AccountManager {
 
         // carry over the avatars so the UI does not flash the default icon
         // while the profile pictures are refetched below. Also keep the
-        // discovered authorization endpoint, as long as the tenant is the same.
+        // discovered cloud endpoints, as long as the tenant is the same.
         for (const account of this.#registered) {
             const prev = previous.get(account.username());
             account.avatar = prev?.avatar ?? null;
             if (prev && prev.realm() === account.realm()) {
                 account.sso_url = prev.sso_url;
+                account.graph_url = prev.graph_url;
             }
         }
 
@@ -391,15 +405,15 @@ export class AccountManager {
     }
 
     /**
-     * @returns if the authorization endpoint of any account is not known
+     * @returns if the cloud of any account is not known
      */
     hasUnresolvedSsoUrls() {
-        return this.#registered.some((a) => !a.ssoUrl());
+        return this.#registered.some((a) => !a.hasCloud());
     }
 
     /*
-     * Discover the authorization endpoints of all accounts that do not
-     * have one yet. Accounts that cannot be resolved are skipped, so SSO
+     * Discover the cloud (authorization and Graph API endpoints) of all
+     * accounts that do not have one yet. Accounts that cannot be resolved are skipped, so SSO
      * stays off for them.
      *
      * @returns the accounts that could not be resolved
@@ -415,25 +429,27 @@ export class AccountManager {
     }
 
     async #resolveSsoUrls(fetcher) {
-        const unresolved = this.#registered.filter((a) => !a.ssoUrl());
+        const unresolved = this.#registered.filter((a) => !a.hasCloud());
         const results = await Promise.allSettled(
-            unresolved.map((a) => discover_sso_url(a.realm(), fetcher)),
+            unresolved.map((a) => discover_cloud(a.realm(), fetcher)),
         );
         const failed = [];
         results.forEach((result, i) => {
             const account = unresolved[i];
             if (result.status === "fulfilled") {
-                account.sso_url = result.value;
+                account.sso_url = result.value.sso_url;
+                account.graph_url = result.value.graph_url;
                 log.info(
-                    "authorization endpoint of " +
+                    "cloud of " +
                         account.username() +
                         ": " +
-                        account.sso_url,
+                        account.sso_url +
+                        ", " +
+                        account.graph_url,
                 );
             } else {
                 log.error(
-                    "failed to discover authorization endpoint of " +
-                        account.username(),
+                    "failed to discover the cloud of " + account.username(),
                     result.reason,
                 );
                 failed.push(account);
@@ -442,7 +458,17 @@ export class AccountManager {
         return failed;
     }
 
+    /*
+     * Get a Graph API token for the account. The token is issued for the
+     * Graph API of the account's cloud, so the cloud is discovered first.
+     *
+     * @returns the token, or null if none could be acquired
+     */
     async getToken(broker, account) {
+        if (!account.graphUrl()) {
+            await this.resolveSsoUrls();
+            if (!account.graphUrl()) return null;
+        }
         if (Date.now() + TOKEN_MIN_VALIDITY_MS < account.access_token_exp) {
             return account.access_token;
         }
@@ -463,7 +489,9 @@ export class AccountManager {
 
     async #acquireToken(broker, account) {
         try {
-            const graph_token = await broker.acquireTokenSilently(account);
+            const graph_token = await broker.acquireTokenSilently(account, [
+                account.graphUrl() + "/.default",
+            ]);
             log.info("API token acquired for " + account.username());
             account.access_token = graph_token.accessToken;
             account.access_token_exp = graph_token.expiresOn;
@@ -490,7 +518,7 @@ export class AccountManager {
         const graph_token = await this.getToken(broker, account);
         if (!graph_token) return;
         const response = await fetch(
-            "https://graph.microsoft.com/v1.0/me/photos/48x48/$value",
+            account.graphUrl() + "/v1.0/me/photos/48x48/$value",
             {
                 headers: {
                     Accept: "image/jpeg",
