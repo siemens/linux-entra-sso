@@ -5,27 +5,12 @@
 
 import { getLogger, load_icon, decorate_icon } from "./utils.js";
 import { DEFAULT_STORE } from "./account.js";
+import { PUBLIC_SSO_URL, SSO_URLS, sso_url_of } from "./cloud.js";
 
 const log = getLogger("platform");
 
 export class Platform {
-    static SSO_URL = "https://login.microsoftonline.com";
-    /*
-     * Entra ID sign-in endpoints per national cloud: global (commercial,
-     * GCC) and US Government (GCC High, DoD). The broker derives the
-     * authority from the request URL.
-     */
-    static SSO_URLS = [
-        "https://login.microsoftonline.com",
-        "https://login.microsoftonline.us",
-    ];
-
-    /** @returns true if the URL's origin is one of the SSO endpoints */
-    static isSsoOrigin(url) {
-        return Platform.SSO_URLS.some(
-            (u) => URL.parse(u).origin === url?.origin,
-        );
-    }
+    static SSO_URL = PUBLIC_SSO_URL;
 
     browser;
 
@@ -41,7 +26,8 @@ export class Platform {
     /* invoked when the active tab's container changes (container platforms only) */
     on_container_change = null;
     well_known_app_filters = [];
-    sso_url_permitted = true;
+    /* authorization endpoints we have host permissions for */
+    #permitted_sso_urls = new Set([Platform.SSO_URL]);
 
     /* invoked with (text, is_error) to surface platform issues in the UI */
     #status_handler = null;
@@ -54,7 +40,7 @@ export class Platform {
          * To intercept a sub-resource request (e.g. from an iframe), the extension
          * must have access to both the requested URL and its initiator.
          */
-        this.well_known_app_filters = Platform.SSO_URLS.map((u) => u + "/*");
+        this.well_known_app_filters = [Platform.SSO_URL + "/*"];
     }
 
     /**
@@ -127,8 +113,17 @@ export class Platform {
         return title;
     }
 
-    getSsoUrl() {
-        return Platform.SSO_URL;
+    /*
+     * Authorization endpoint of the account (by default the active one).
+     * Falls back to the public cloud if the account or its cloud is unknown.
+     */
+    getSsoUrl(account = this.account) {
+        return sso_url_of(account) ?? Platform.SSO_URL;
+    }
+
+    /* Whether we have host permissions for the authorization endpoint. */
+    is_sso_url_permitted(sso_url = this.getSsoUrl()) {
+        return this.#permitted_sso_urls.has(sso_url);
     }
 
     /* Cookie store of the currently active tab; platforms without containers
@@ -179,11 +174,14 @@ export class Platform {
         const currentPermissions = await chrome.permissions.getAll();
         this.well_known_app_filters = currentPermissions.origins;
 
-        // check if we have access to the SSO url
-        const permissionsToCheck = {
-            origins: Platform.SSO_URLS.map((u) => u + "/*"),
-        };
-        const result = await chrome.permissions.contains(permissionsToCheck);
-        this.sso_url_permitted = result;
+        // check which authorization endpoints we have access to
+        const permitted = await Promise.all(
+            SSO_URLS.map((url) =>
+                chrome.permissions.contains({ origins: [url + "/*"] }),
+            ),
+        );
+        this.#permitted_sso_urls = new Set(
+            SSO_URLS.filter((_, i) => permitted[i]),
+        );
     }
 }
