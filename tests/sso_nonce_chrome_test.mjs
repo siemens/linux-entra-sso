@@ -172,7 +172,7 @@ const platform = new PlatformChrome();
 await navigate(1, SIGNIN + "?sso_nonce=n0");
 check("disabled: nothing acquired", acquired, []);
 
-platform.update_request_handlers(true, { username: "a@x" }, broker);
+platform.update_request_handlers(true, { username: () => "a@x" }, broker);
 await settle();
 acquired.length = 0;
 
@@ -235,7 +235,7 @@ check(
 check("other tab: keeps its cookie", header(3, frame_url), "nonce-n2");
 
 // the periodic PRT refresh must not disturb active nonce cookies
-platform.update_request_handlers(true, { username: "a@x" }, broker);
+platform.update_request_handlers(true, { username: () => "a@x" }, broker);
 await settle();
 check(
     "refresh: keeps nonce cookies",
@@ -410,7 +410,7 @@ const otherUrl = "https://login.microsoftonline.com/common/login?sso_nonce=o";
 await navigate(1, otherUrl);
 check("other endpoint: not re-requested", reloads, []);
 
-platform.update_request_handlers(false, { username: "a@x" }, broker);
+platform.update_request_handlers(false, { username: () => "a@x" }, broker);
 await settle();
 check(
     "disable: no cookie injected",
@@ -445,7 +445,11 @@ requestOnUpdate = {
 };
 tabUrls.set(8, duringRecoveryUrl);
 rejectNextNavigation = true;
-recoveryPlatform.update_request_handlers(true, { username: "a@x" }, broker);
+recoveryPlatform.update_request_handlers(
+    true,
+    { username: () => "a@x" },
+    broker,
+);
 await settle();
 check("recovery: rejected navigation handled", rejectNextNavigation, false);
 check("recovery: nonce cookie acquired for exact url", acquired, [
@@ -462,7 +466,11 @@ check(
     "nonce-during-recovery",
 );
 check("recovery: missed tab uses generic cookie", header(7), "generic");
-recoveryPlatform.update_request_handlers(true, { username: "a@x" }, broker);
+recoveryPlatform.update_request_handlers(
+    true,
+    { username: () => "a@x" },
+    broker,
+);
 await settle();
 check(
     "recovery: listener registered only once",
