@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: MPL-2.0
- * SPDX-FileCopyrightText: Copyright 2026 Siemens
+ * SPDX-FileCopyrightText: Copyright 2026 austride
  *
  * Checks that each account's cloud (authorization endpoint) is discovered
  * and cached, and that tokens are only injected into requests to it.

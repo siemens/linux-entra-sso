@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: MPL-2.0
- * SPDX-FileCopyrightText: Copyright 2026 Siemens
+ * SPDX-FileCopyrightText: Copyright 2026 austride
  */
 
 /*
