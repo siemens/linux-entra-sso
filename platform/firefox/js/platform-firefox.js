@@ -7,6 +7,7 @@ import { Platform } from "./platform.js";
 import { getLogger, Deferred, load_icon, decorate_icon } from "./utils.js";
 import { StateMachine } from "./state-machine.js";
 import { DEFAULT_STORE } from "./account.js";
+import { is_sso_url, sso_url_of, sso_url_patterns } from "./cloud.js";
 
 const log = getLogger("platform");
 
@@ -84,7 +85,7 @@ export class PlatformFirefox extends Platform {
         chrome.webRequest.onBeforeSendHeaders.addListener(
             this.#onBeforeSendHeaders.bind(this),
             {
-                urls: Platform.SSO_URLS.map((u) => u + "/*"),
+                urls: sso_url_patterns(),
                 types: ["main_frame", "sub_frame"],
             },
             ["blocking", "requestHeaders"],
@@ -163,10 +164,7 @@ export class PlatformFirefox extends Platform {
         const headers = { requestHeaders: e.requestHeaders };
         // filter out requests that are not part of the OAuth2.0 flow
         const url = URL.parse(e.url);
-        if (
-            url?.protocol !== "https:" ||
-            !Platform.isSsoOrigin(url)
-        ) {
+        if (url?.protocol !== "https:" || !is_sso_url(url.origin)) {
             return headers;
         }
         /* a woken event page has not restored its state yet */
@@ -182,6 +180,11 @@ export class PlatformFirefox extends Platform {
         const store = this.store_key(e.cookieStoreId);
         const { active, account } = this.resolve_injection?.(store) ?? {};
         if (!active || !account) {
+            return headers;
+        }
+        /* only inject into requests to the account's own cloud */
+        if (sso_url_of(account) !== url.origin) {
+            log.debug("request is not for the cloud of the account");
             return headers;
         }
         try {
