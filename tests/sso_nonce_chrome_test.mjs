@@ -418,6 +418,24 @@ check(
     [null, null],
 );
 
+// switching accounts drops the credentials of the previous account
+platform.update_request_handlers(true, { username: () => "a@x" }, broker);
+await settle();
+const switch_url = SIGNIN + "?client_id=c&sso_nonce=sw1";
+await navigate(5, switch_url);
+check("before switch: nonce cookie", header(5, switch_url), "nonce-sw1");
+gates.broker = new Promise(() => {});
+platform.update_request_handlers(true, { username: () => "b@x" }, broker);
+await settle();
+check(
+    "switch: no cookie of previous account",
+    [header(5, switch_url), header(5)],
+    [null, null],
+);
+gates.broker = null;
+platform.update_request_handlers(false, { username: () => "b@x" }, broker);
+await settle();
+
 // the missed sign-in had no SSO header, so Entra did not add a nonce yet
 const recoveryUrl = SIGNIN + "?client_id=c";
 const duringRecoveryUrl = SIGNIN + "?client_id=c&sso_nonce=during-recovery";
