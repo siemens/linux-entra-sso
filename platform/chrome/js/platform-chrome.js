@@ -357,9 +357,13 @@ export class PlatformChrome extends Platform {
      * redirect are re-requested, as with nonce-bound tokens: the original
      * request of a SAML sign-in may have been a POST, and form_post
      * sign-ins may already have posted their result to the application.
+     * Recovery is tracked per authorization endpoint and only done once we
+     * may access it: the user may grant its host permission or select an
+     * account of another cloud later in the browser session.
      */
     async #recover_missed_navigations(sso_url) {
-        const flag = PlatformChrome.SSO_RECOVERY_DONE;
+        if (!this.is_sso_url_permitted(sso_url)) return;
+        const flag = PlatformChrome.SSO_RECOVERY_DONE + ":" + sso_url;
         const data = await chrome.storage.session.get(flag);
         if (data[flag]) return;
         await chrome.storage.session.set({ [flag]: true });

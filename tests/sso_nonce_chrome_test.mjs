@@ -14,7 +14,10 @@ const on_request = [];
 const on_finished = { redirect: [], completed: [], error: [] };
 const alarms = new Map();
 const reloads = [];
-let recoveryDone = true;
+// chrome.storage.session
+const session = new Map();
+// origins with host permission
+const granted = new Set(["https://login.microsoftonline.com/*"]);
 let recoveryTabs = [];
 let openTabs = [1, 2, 3, 5, 6, 7, 8];
 let rejectNextNavigation = false;
@@ -48,7 +51,9 @@ globalThis.chrome = {
     },
     tabs: {
         async query({ url } = {}) {
-            return url ? recoveryTabs : openTabs.map((id) => ({ id }));
+            if (!url) return openTabs.map((id) => ({ id }));
+            const prefix = url.replace(/\*$/, "");
+            return recoveryTabs.filter((t) => t.url.startsWith(prefix));
         },
         async get(tabId) {
             const url = tabUrls.get(tabId);
@@ -76,13 +81,21 @@ globalThis.chrome = {
             rules.push(...addRules);
         },
     },
+    permissions: {
+        async getAll() {
+            return { origins: [...granted] };
+        },
+        async contains({ origins }) {
+            return origins.every((o) => granted.has(o));
+        },
+    },
     storage: {
         session: {
-            async get() {
-                return { sso_recovery_done: recoveryDone };
+            async get(key) {
+                return { [key]: session.get(key) };
             },
-            async set() {
-                recoveryDone = true;
+            async set(items) {
+                for (const [k, v] of Object.entries(items)) session.set(k, v);
             },
         },
     },
@@ -476,7 +489,7 @@ await settle();
 const recoveryUrl = SIGNIN + "?client_id=c";
 const duringRecoveryUrl = SIGNIN + "?client_id=c&sso_nonce=during-recovery";
 const listenerCount = on_request.length;
-recoveryDone = false;
+session.clear();
 recoveryTabs = [
     { id: 7, url: recoveryUrl },
     { id: 9, url: "https://login.microsoftonline.com/common/saml2" },
@@ -485,6 +498,7 @@ recoveryTabs = [
 acquired.length = 0;
 reloads.length = 0;
 const recoveryPlatform = new PlatformChrome();
+await recoveryPlatform.update_host_permissions();
 check(
     "recovery: listener registered at construction",
     on_request.length,
@@ -523,6 +537,24 @@ check(
     on_request.length,
     listenerCount + 1,
 );
+
+// recovery of the US Government cloud waits for its host permission and is
+// not consumed by the public cloud recovery above
+const recoveryUrlUs = SIGNIN_US + "?client_id=c";
+const ACCOUNT_US = account(new URL(SIGNIN_US).origin);
+recoveryTabs = [{ id: 11, url: recoveryUrlUs }];
+reloads.length = 0;
+recoveryPlatform.update_request_handlers(true, ACCOUNT_US, broker);
+await settle();
+check("recovery US: waits for host permission", reloads, []);
+granted.add(new URL(SIGNIN_US).origin + "/*");
+await recoveryPlatform.update_host_permissions();
+recoveryPlatform.update_request_handlers(true, ACCOUNT_US, broker);
+await settle();
+check("recovery US: done once permitted", reloads, [[11, recoveryUrlUs]]);
+recoveryPlatform.update_request_handlers(true, ACCOUNT_US, broker);
+await settle();
+check("recovery US: done only once", reloads, [[11, recoveryUrlUs]]);
 
 console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURE(S)`);
 process.exit(failures === 0 ? 0 : 1);
