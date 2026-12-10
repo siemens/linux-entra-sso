@@ -88,7 +88,6 @@ By that, a system administrator can configure settings of the extension via the 
 
 The settings are added to the policy file under `3rdparty.extensions.<id>`. Example:
 
-
 ```json
 {
   "3rdparty": {
