@@ -17,7 +17,7 @@ permissions:
   contents: read
 
 env:
-  WEB_EXT_VERS: 10.8.0
+  WEB_EXT_VERS: 10.9.0
 
 jobs:
   reuse-and-codestyle:
@@ -45,7 +45,7 @@ jobs:
         run: black --diff --check .
 
       - name: Run biome formatter
-        uses: docker://ghcr.io/biomejs/biome:2.6.4@sha256:4352a2ede349bc0459b8fd600c9a1ef146e36fb1ab09dc506f3fb917906f3506
+        uses: docker://ghcr.io/biomejs/biome:2.6.10@sha256:2265820773c2d3e2837f680563ba8036e268b8fc932b8cf889d6822f3592be84
         with:
           args: ci
 
