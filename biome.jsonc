@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // SPDX-FileCopyrightText: Copyright 2026 Siemens AG
 {
-    "$schema": "https://biomejs.dev/schemas/2.6.4/schema.json",
+    "$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
     "files": {
         "includes": ["**", "!**/updates.json"]
     },
