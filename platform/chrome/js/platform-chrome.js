@@ -142,16 +142,15 @@ export class PlatformChrome extends Platform {
         const nonce = URL.parse(details.url)?.searchParams.get("sso_nonce");
         if (!nonce || this.#seen_nonces.has(nonce)) return false;
         this.#seen_nonces.add(nonce);
+        const account = this.account;
         let prt = undefined;
         try {
-            prt = await this.#broker.acquirePrtSsoCookie(
-                this.account,
-                details.url,
-            );
+            prt = await this.#broker.acquirePrtSsoCookie(account, details.url);
         } catch (error) {
             log.warn("Failed to acquire nonce-bound SSO token: " + error);
             return false;
         }
+        if (!this.#is_current(account)) return false;
         await this.#add_nonce_rule(details.tabId, prt);
         return true;
     }
@@ -256,7 +255,15 @@ export class PlatformChrome extends Platform {
         };
     }
 
+    /* whether SSO is still enabled for the account a request was made for */
+    #is_current(account) {
+        return (
+            this.#enabled && this.account?.username() === account?.username()
+        );
+    }
+
     update_request_handlers(enabled, account, broker) {
+        const switched = this.account?.username() !== account?.username();
         super.update_request_handlers(enabled, account, broker);
         this.#broker = broker;
         this.#enabled = enabled;
@@ -267,7 +274,12 @@ export class PlatformChrome extends Platform {
             return;
         }
         this.#ensure_refresh_alarm(PlatformChrome.PRT_SSO_REFRESH_ALARM);
-        this.#update_net_rules(broker);
+        /* do not keep injecting credentials of the previous account */
+        if (switched) {
+            this.#clear_net_rules().then(() => this.#update_net_rules(broker));
+        } else {
+            this.#update_net_rules(broker);
+        }
     }
 
     /*
@@ -313,12 +325,10 @@ export class PlatformChrome extends Platform {
 
     async #update_net_rules(broker) {
         log.debug("update network rules");
+        const account = this.account;
         let prt = undefined;
         try {
-            prt = await broker.acquirePrtSsoCookie(
-                this.account,
-                Platform.SSO_URL,
-            );
+            prt = await broker.acquirePrtSsoCookie(account, Platform.SSO_URL);
         } catch (error) {
             this.report_error("Failed to acquire the SSO token: " + error);
             // e.g. the broker refuses while the screen is locked after a wakeup
@@ -327,6 +337,7 @@ export class PlatformChrome extends Platform {
             });
             return;
         }
+        if (!this.#is_current(account)) return;
         const newRules = [this.#sso_rule(1, prt)];
         await chrome.declarativeNetRequest.updateSessionRules({
             removeRuleIds: [1],
