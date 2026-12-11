@@ -20,7 +20,8 @@ To fulfill its purpose, the extension interfaces with the following services:
 
 To show data about the currently logged in user (e.g. the profile picture in
 the app icon) and the device (display name and compliance state), we request an
-access token for the `graph.microsoft.com` API.
+access token for the Graph API of the account's cloud (`graph.microsoft.com`, or
+`graph.microsoft.us` / `dod-graph.microsoft.us` for the US Government cloud).
 The token is acquired from the locally running broker.
 
 Both queries can be disabled independently via the `loadProfilePicture` and
@@ -49,6 +50,14 @@ We use the `WebRequest` (Firefox) or `declarativeNetRequest` (Chrome) API to
 inject the `PRT SSO Cookie` into requests targeting the login provider. To support
 this, we need the permission to access your data on `https://login.microsoftonline.com/`.
 This permission is (usually) requested at extension install time (required permission).
+
+Accounts of the US Government cloud (GCC High, DoD) sign in at `https://login.microsoftonline.us/`
+instead. Access to it is an optional permission, which is requested when such an account is used.
+To know which cloud an account belongs to, the public OpenID configuration of the account's tenant
+is fetched once from `https://login.microsoftonline.com/<tenant>/.well-known/openid-configuration`
+(without cookies or credentials). The resulting sign-in endpoint is stored with the account data.
+The `PRT SSO Cookie` of an account is only injected into requests to the sign-in endpoint of its
+own cloud.
 
 On Chrome and Chromium, we additionally require the `webRequest` permission. It is
 used only to observe (not block or modify) top-level and frame navigations to

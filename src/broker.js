@@ -218,11 +218,12 @@ export class Broker {
         return this.#rpc_queue.register_handle("getAccounts");
     }
 
-    async acquireTokenSilently(account) {
+    async acquireTokenSilently(account, scopes) {
         this.#keep_alive();
         this.#port_native.postMessage({
             command: "acquireTokenSilently",
             account: account.brokerObject(),
+            scopes,
         });
         return this.#rpc_queue.register_handle("acquireTokenSilently");
     }

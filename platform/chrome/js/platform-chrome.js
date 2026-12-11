@@ -5,6 +5,7 @@
 
 import { Platform } from "./platform.js";
 import { getLogger } from "./utils.js";
+import { sso_url_of, sso_url_patterns } from "./cloud.js";
 
 const log = getLogger("platform");
 
@@ -37,12 +38,12 @@ export class PlatformChrome extends Platform {
         chrome.webRequest.onBeforeRequest.addListener(
             this.#on_sso_request.bind(this),
             {
-                urls: [Platform.SSO_URL + "/*"],
+                urls: sso_url_patterns(),
                 types: ["main_frame", "sub_frame"],
             },
         );
         const filter = {
-            urls: [Platform.SSO_URL + "/*"],
+            urls: sso_url_patterns(),
             types: ["main_frame"],
         };
         const settle = (outcome) => (details) =>
@@ -64,6 +65,9 @@ export class PlatformChrome extends Platform {
      */
     async #on_sso_request(details) {
         if (!this.#enabled || details.tabId < 0) return;
+        /* only handle sign-ins at the account's own cloud */
+        const sso_url = sso_url_of(this.account);
+        if (!sso_url || URL.parse(details.url)?.origin !== sso_url) return;
         // not awaited, so it doesn't delay updating this tab's rule
         this.#remove_orphaned_nonce_rules();
         const main_frame = details.type === "main_frame";
@@ -73,7 +77,7 @@ export class PlatformChrome extends Platform {
             main_frame &&
             this.#watch_request(details.requestId).then((o) => (outcome = o));
         try {
-            if (!(await this.#update_nonce_rule(details))) return;
+            if (!(await this.#update_nonce_rule(details, sso_url))) return;
             if (!main_frame || !PlatformChrome.#may_rerequest(details)) return;
             /*
              * The broker may answer after the sign-in went ahead. Re-requesting
@@ -138,7 +142,7 @@ export class PlatformChrome extends Platform {
         );
     }
 
-    async #update_nonce_rule(details) {
+    async #update_nonce_rule(details, sso_url) {
         const nonce = URL.parse(details.url)?.searchParams.get("sso_nonce");
         if (!nonce || this.#seen_nonces.has(nonce)) return false;
         this.#seen_nonces.add(nonce);
@@ -152,7 +156,7 @@ export class PlatformChrome extends Platform {
             log.warn("Failed to acquire nonce-bound SSO token: " + error);
             return false;
         }
-        await this.#add_nonce_rule(details.tabId, prt);
+        await this.#add_nonce_rule(details.tabId, prt, sso_url);
         return true;
     }
 
@@ -173,7 +177,7 @@ export class PlatformChrome extends Platform {
      * different tabs never match the same request, hence they can share a
      * priority.
      */
-    #add_nonce_rule(tabId, prt) {
+    #add_nonce_rule(tabId, prt, sso_url) {
         return this.#with_nonce_rules(async () => {
             const rules = await chrome.declarativeNetRequest.getSessionRules();
             const previous = rules.find(
@@ -190,10 +194,10 @@ export class PlatformChrome extends Platform {
             await chrome.declarativeNetRequest.updateSessionRules({
                 removeRuleIds: [id],
                 addRules: [
-                    this.#sso_rule(id, prt, {
+                    this.#sso_rule(id, prt, sso_url, {
                         priority: 2,
                         tabIds: [tabId],
-                        urlFilter: "|" + Platform.SSO_URL + "/*^sso_nonce=",
+                        urlFilter: "|" + sso_url + "/*^sso_nonce=",
                     }),
                 ],
             });
@@ -229,17 +233,19 @@ export class PlatformChrome extends Platform {
         }
     }
 
+    /* Rule to inject the token into requests to the account's cloud only. */
     #sso_rule(
         id,
         prt,
-        { priority = 1, tabIds, urlFilter = "|" + Platform.SSO_URL + "/" } = {},
+        sso_url,
+        { priority = 1, tabIds, urlFilter = "|" + sso_url + "/" } = {},
     ) {
         return {
             id: id,
             priority: priority,
             condition: {
                 urlFilter: urlFilter,
-                requestDomains: [URL.parse(Platform.SSO_URL).hostname],
+                requestDomains: [URL.parse(sso_url).hostname],
                 resourceTypes: ["main_frame", "sub_frame"],
                 ...(tabIds && { tabIds }),
             },
@@ -313,12 +319,18 @@ export class PlatformChrome extends Platform {
 
     async #update_net_rules(broker) {
         log.debug("update network rules");
+        const sso_url = sso_url_of(this.account);
+        if (!sso_url) {
+            /* cloud of the account not discovered (yet), do not inject */
+            log.debug("authorization endpoint of the account is unknown");
+            await chrome.declarativeNetRequest.updateSessionRules({
+                removeRuleIds: [1],
+            });
+            return;
+        }
         let prt = undefined;
         try {
-            prt = await broker.acquirePrtSsoCookie(
-                this.account,
-                Platform.SSO_URL,
-            );
+            prt = await broker.acquirePrtSsoCookie(this.account, sso_url);
         } catch (error) {
             this.report_error("Failed to acquire the SSO token: " + error);
             // e.g. the broker refuses while the screen is locked after a wakeup
@@ -327,14 +339,14 @@ export class PlatformChrome extends Platform {
             });
             return;
         }
-        const newRules = [this.#sso_rule(1, prt)];
+        const newRules = [this.#sso_rule(1, prt, sso_url)];
         await chrome.declarativeNetRequest.updateSessionRules({
             removeRuleIds: [1],
             addRules: newRules,
         });
         this.clear_error();
         log.debug("network rules updated");
-        await this.#recover_missed_navigations();
+        await this.#recover_missed_navigations(sso_url);
     }
 
     /*
@@ -345,14 +357,18 @@ export class PlatformChrome extends Platform {
      * redirect are re-requested, as with nonce-bound tokens: the original
      * request of a SAML sign-in may have been a POST, and form_post
      * sign-ins may already have posted their result to the application.
+     * Recovery is tracked per authorization endpoint and only done once we
+     * may access it: the user may grant its host permission or select an
+     * account of another cloud later in the browser session.
      */
-    async #recover_missed_navigations() {
-        const flag = PlatformChrome.SSO_RECOVERY_DONE;
+    async #recover_missed_navigations(sso_url) {
+        if (!this.is_sso_url_permitted(sso_url)) return;
+        const flag = PlatformChrome.SSO_RECOVERY_DONE + ":" + sso_url;
         const data = await chrome.storage.session.get(flag);
         if (data[flag]) return;
         await chrome.storage.session.set({ [flag]: true });
         const queryOptions = {
-            url: Platform.SSO_URL + "/*",
+            url: sso_url + "/*",
         };
         for (const tab of await chrome.tabs.query(queryOptions)) {
             const url = URL.parse(tab.url || "");
