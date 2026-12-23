@@ -141,6 +141,8 @@ const account = () =>
         broker_obj: { name: "A", username: "a@x" },
         active: true,
         avatar: "data:image/png;base64,AAAA",
+        sso_url: "https://login.microsoftonline.com",
+        graph_url: "https://graph.microsoft.com",
     });
 
 reset_fetch();
@@ -167,7 +169,12 @@ check(
 /* 8. a disabled compliance check is never queried and drops cached data */
 const account_manager = {
     hasAccounts: () => true,
-    getRegistered: () => [{ username: () => "a@x" }],
+    getRegistered: () => [
+        {
+            username: () => "a@x",
+            graphUrl: () => "https://graph.microsoft.com",
+        },
+    ],
     async getToken() {
         return jwt({ deviceid: "dev-1" });
     },

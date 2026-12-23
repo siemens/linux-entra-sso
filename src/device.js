@@ -83,10 +83,8 @@ export class DeviceManager {
         if (!this.#am.hasAccounts()) {
             return false;
         }
-        const graph_token = await this.#am.getToken(
-            broker,
-            this.#am.getRegistered()[0],
-        );
+        const account = this.#am.getRegistered()[0];
+        const graph_token = await this.#am.getToken(broker, account);
         if (!graph_token) {
             return false;
         }
@@ -96,7 +94,7 @@ export class DeviceManager {
             return false;
         }
         const response = await fetch(
-            `https://graph.microsoft.com/v1.0/devices(deviceId='{${grants["deviceid"]}}')?$select=isCompliant,displayName`,
+            `${account.graphUrl()}/v1.0/devices(deviceId='{${grants["deviceid"]}}')?$select=isCompliant,displayName`,
             {
                 headers: {
                     Accept: "application/json",

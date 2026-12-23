@@ -63,6 +63,9 @@ Example: `/etc/chromium/policies/managed/policies.json`
 }
 ```
 
+For accounts of the US Government cloud (GCC High, DoD), also allow
+`https://login.microsoftonline.us`.
+
 Chrome Update (`chrome-update.xml`) file:
 
 ```xml
@@ -124,16 +127,16 @@ supported.
 #### `loadProfilePicture`
 
 The extension queries the profile picture of the logged in user from the Microsoft Graph
-API (`https://graph.microsoft.com`) and uses it as the toolbar icon. Set this to `false`
-to disable that query. In this case, a generic icon is shown instead.
+API of the account's cloud (e.g. `https://graph.microsoft.com`) and uses it as the toolbar
+icon. Set this to `false` to disable that query. In this case, a generic icon is shown instead.
 
 Value: Boolean. Default: `true`.
 
 #### `checkDeviceCompliance`
 
 The extension queries the display name and the Intune compliance state of the device from
-the Microsoft Graph API (`https://graph.microsoft.com`) and shows them in the extension
-menu. Set this to `false` to disable that query. In this case, the device entry is hidden.
+the Microsoft Graph API of the account's cloud (e.g. `https://graph.microsoft.com`) and
+shows them in the extension menu. Set this to `false` to disable that query. In this case, the device entry is hidden.
 
 Value: Boolean. Default: `true`.
 
