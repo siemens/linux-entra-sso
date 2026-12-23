@@ -142,8 +142,12 @@ function notify_state_change(ui_only = false) {
         PLATFORM.well_known_app_filters,
     );
     const ui_status = current_status();
+    /* host permission for the cloud of the account the tab uses */
+    const tab_sso_url = PLATFORM.getSsoUrl(
+        accountManager.getActive(PLATFORM.get_current_store()) ?? null,
+    );
     let action_needed =
-        !PLATFORM.sso_url_permitted ||
+        !PLATFORM.is_sso_url_permitted(tab_sso_url) ||
         gpo_update.pending ||
         Boolean(ui_status?.error) ||
         is_in_error_state();
@@ -182,7 +186,7 @@ function notify_state_change(ui_only = false) {
         enabled: accountManager.isActive(menu_store),
         host_version: PLATFORM.host_versions.native,
         broker_version: PLATFORM.host_versions.broker,
-        sso_url: PLATFORM.getSsoUrl(),
+        sso_url: PLATFORM.getSsoUrl(selected ?? null),
         gpo_update: gpo_update,
         ui_status: ui_status,
         app_state: app_state.state,

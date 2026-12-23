@@ -14,7 +14,10 @@ const on_request = [];
 const on_finished = { redirect: [], completed: [], error: [] };
 const alarms = new Map();
 const reloads = [];
-let recoveryDone = true;
+// chrome.storage.session
+const session = new Map();
+// origins with host permission
+const granted = new Set(["https://login.microsoftonline.com/*"]);
 let recoveryTabs = [];
 let openTabs = [1, 2, 3, 5, 6, 7, 8];
 let rejectNextNavigation = false;
@@ -48,7 +51,9 @@ globalThis.chrome = {
     },
     tabs: {
         async query({ url } = {}) {
-            return url ? recoveryTabs : openTabs.map((id) => ({ id }));
+            if (!url) return openTabs.map((id) => ({ id }));
+            const prefix = url.replace(/\*$/, "");
+            return recoveryTabs.filter((t) => t.url.startsWith(prefix));
         },
         async get(tabId) {
             const url = tabUrls.get(tabId);
@@ -76,13 +81,21 @@ globalThis.chrome = {
             rules.push(...addRules);
         },
     },
+    permissions: {
+        async getAll() {
+            return { origins: [...granted] };
+        },
+        async contains({ origins }) {
+            return origins.every((o) => granted.has(o));
+        },
+    },
     storage: {
         session: {
-            async get() {
-                return { sso_recovery_done: recoveryDone };
+            async get(key) {
+                return { [key]: session.get(key) };
             },
-            async set() {
-                recoveryDone = true;
+            async set(items) {
+                for (const [k, v] of Object.entries(items)) session.set(k, v);
             },
         },
     },
@@ -120,6 +133,15 @@ function check(what, got, want) {
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
 const SIGNIN = "https://login.microsoftonline.com/common/oauth2/authorize";
+const SIGNIN_US = "https://login.microsoftonline.us/common/oauth2/authorize";
+
+// an account of the given cloud (authorization endpoint), null => unknown
+const account = (sso_url, username = "a@x") => ({
+    username: () => username,
+    ssoUrl: () => sso_url,
+});
+const ACCOUNT = account(new URL(SIGNIN).origin);
+const ACCOUNT_US = account(new URL(SIGNIN_US).origin);
 
 // DNR urlFilter syntax: | anchors, * wildcard, ^ separator or end
 function urlFilterRegExp(filter) {
@@ -147,6 +169,7 @@ function header(tabId, url = SIGNIN + "?client_id=c") {
         .filter(
             (r) =>
                 (!r.condition.tabIds || r.condition.tabIds.includes(tabId)) &&
+                r.condition.requestDomains.includes(new URL(url).hostname) &&
                 urlFilterRegExp(r.condition.urlFilter).test(url),
         )
         .sort((a, b) => b.priority - a.priority)[0];
@@ -172,7 +195,7 @@ const platform = new PlatformChrome();
 await navigate(1, SIGNIN + "?sso_nonce=n0");
 check("disabled: nothing acquired", acquired, []);
 
-platform.update_request_handlers(true, { username: () => "a@x" }, broker);
+platform.update_request_handlers(true, ACCOUNT, broker);
 await settle();
 acquired.length = 0;
 
@@ -235,7 +258,7 @@ check(
 check("other tab: keeps its cookie", header(3, frame_url), "nonce-n2");
 
 // the periodic PRT refresh must not disturb active nonce cookies
-platform.update_request_handlers(true, { username: () => "a@x" }, broker);
+platform.update_request_handlers(true, ACCOUNT, broker);
 await settle();
 check(
     "refresh: keeps nonce cookies",
@@ -410,7 +433,7 @@ const otherUrl = "https://login.microsoftonline.com/common/login?sso_nonce=o";
 await navigate(1, otherUrl);
 check("other endpoint: not re-requested", reloads, []);
 
-platform.update_request_handlers(false, { username: () => "a@x" }, broker);
+platform.update_request_handlers(false, ACCOUNT, broker);
 await settle();
 check(
     "disable: no cookie injected",
@@ -419,13 +442,17 @@ check(
 );
 
 // switching accounts drops the credentials of the previous account
-platform.update_request_handlers(true, { username: () => "a@x" }, broker);
+platform.update_request_handlers(true, ACCOUNT, broker);
 await settle();
 const switch_url = SIGNIN + "?client_id=c&sso_nonce=sw1";
 await navigate(5, switch_url);
 check("before switch: nonce cookie", header(5, switch_url), "nonce-sw1");
 gates.broker = new Promise(() => {});
-platform.update_request_handlers(true, { username: () => "b@x" }, broker);
+platform.update_request_handlers(
+    true,
+    account(new URL(SIGNIN).origin, "b@x"),
+    broker,
+);
 await settle();
 check(
     "switch: no cookie of previous account",
@@ -433,14 +460,43 @@ check(
     [null, null],
 );
 gates.broker = null;
-platform.update_request_handlers(false, { username: () => "b@x" }, broker);
+platform.update_request_handlers(
+    false,
+    account(new URL(SIGNIN).origin, "b@x"),
+    broker,
+);
+// tokens are only injected into requests to the account's own cloud
+reloads.length = 0;
+platform.update_request_handlers(true, ACCOUNT_US, broker);
+await settle();
+check(
+    "US gov: generic cookie only for its cloud",
+    [header(5, SIGNIN_US), header(5, SIGNIN)],
+    ["generic", null],
+);
+const us_nonce_url = SIGNIN_US + "?client_id=c&sso_nonce=us1";
+await navigate(5, us_nonce_url);
+check("US gov: nonce cookie", header(5, us_nonce_url), "nonce-us1");
+check("US gov: nonce re-requested", reloads, [[5, us_nonce_url]]);
+acquired.length = 0;
+await navigate(6, SIGNIN + "?sso_nonce=com1");
+check("US gov: public cloud nonce ignored", acquired, []);
+
+platform.update_request_handlers(true, account(null), broker);
+await settle();
+check(
+    "unknown cloud: no cookie",
+    [header(6, SIGNIN), header(6, SIGNIN_US)],
+    [null, null],
+);
+platform.update_request_handlers(false, ACCOUNT, broker);
 await settle();
 
 // the missed sign-in had no SSO header, so Entra did not add a nonce yet
 const recoveryUrl = SIGNIN + "?client_id=c";
 const duringRecoveryUrl = SIGNIN + "?client_id=c&sso_nonce=during-recovery";
 const listenerCount = on_request.length;
-recoveryDone = false;
+session.clear();
 recoveryTabs = [
     { id: 7, url: recoveryUrl },
     { id: 9, url: "https://login.microsoftonline.com/common/saml2" },
@@ -449,6 +505,7 @@ recoveryTabs = [
 acquired.length = 0;
 reloads.length = 0;
 const recoveryPlatform = new PlatformChrome();
+await recoveryPlatform.update_host_permissions();
 check(
     "recovery: listener registered at construction",
     on_request.length,
@@ -463,11 +520,7 @@ requestOnUpdate = {
 };
 tabUrls.set(8, duringRecoveryUrl);
 rejectNextNavigation = true;
-recoveryPlatform.update_request_handlers(
-    true,
-    { username: () => "a@x" },
-    broker,
-);
+recoveryPlatform.update_request_handlers(true, ACCOUNT, broker);
 await settle();
 check("recovery: rejected navigation handled", rejectNextNavigation, false);
 check("recovery: nonce cookie acquired for exact url", acquired, [
@@ -484,17 +537,27 @@ check(
     "nonce-during-recovery",
 );
 check("recovery: missed tab uses generic cookie", header(7), "generic");
-recoveryPlatform.update_request_handlers(
-    true,
-    { username: () => "a@x" },
-    broker,
-);
+recoveryPlatform.update_request_handlers(true, ACCOUNT, broker);
 await settle();
 check(
     "recovery: listener registered only once",
     on_request.length,
     listenerCount + 1,
 );
+
+// recovery of the US Government cloud waits for its host permission and is
+// not consumed by the public cloud recovery above
+const recoveryUrlUs = SIGNIN_US + "?client_id=c";
+recoveryTabs = [{ id: 11, url: recoveryUrlUs }];
+reloads.length = 0;
+recoveryPlatform.update_request_handlers(true, ACCOUNT_US, broker);
+await settle();
+check("recovery US: waits for host permission", reloads, []);
+granted.add(new URL(SIGNIN_US).origin + "/*");
+await recoveryPlatform.update_host_permissions();
+recoveryPlatform.update_request_handlers(true, ACCOUNT_US, broker);
+await settle();
+check("recovery US: done once permitted", reloads, [[11, recoveryUrlUs]]);
 
 console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURE(S)`);
 process.exit(failures === 0 ? 0 : 1);

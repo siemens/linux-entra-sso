@@ -36,6 +36,16 @@ export function is_sso_url(origin) {
     return SSO_URLS.includes(origin);
 }
 
+/* WebRequest URL patterns matching all supported authorization endpoints */
+export function sso_url_patterns() {
+    return SSO_URLS.map((url) => url + "/*");
+}
+
+/* The authorization endpoint of an account, or null if not known (yet). */
+export function sso_url_of(account) {
+    return account?.ssoUrl?.() ?? null;
+}
+
 /*
  * Discover the cloud of a tenant. The global endpoint answers for tenants
  * of all clouds and points to the cloud the tenant belongs to.

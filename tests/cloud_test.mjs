@@ -20,16 +20,36 @@ const storage = {
         Object.assign(stored, obj);
     },
 };
+const on_headers = [];
+const granted = ["https://login.microsoftonline.com/*"];
 globalThis.chrome = {
     storage: { local: storage, session: storage },
+    webRequest: {
+        onBeforeSendHeaders: {
+            addListener: (fn, filter) => on_headers.push({ fn, filter }),
+        },
+    },
+    tabs: {},
+    windows: {},
+    permissions: {
+        async getAll() {
+            return { origins: granted };
+        },
+        async contains({ origins }) {
+            return origins.every((o) => granted.includes(o));
+        },
+    },
 };
 
+// platform-firefox.js imports its siblings from src/, as in the packaged extension
 const root = path.join(import.meta.dirname, "..");
 const dir = await mkdtemp(path.join(os.tmpdir(), "entra-sso-test-"));
 await cp(path.join(root, "src"), dir, { recursive: true });
+await cp(path.join(root, "platform/firefox/js"), dir, { recursive: true });
 const load = (name) => import(pathToFileURL(path.join(dir, name)).href);
 const { discover_cloud } = await load("cloud.js");
 const { AccountManager, Account } = await load("account.js");
+const { PlatformFirefox } = await load("platform-firefox.js");
 await rm(dir, { recursive: true, force: true });
 
 let failures = 0;
@@ -137,6 +157,47 @@ await am.loadAccounts({
 globalThis.fetch = real_fetch;
 check("Graph token scope", scopes, [[US_GRAPH + "/.default"]]);
 check("Graph request", graph, [US_GRAPH + "/v1.0/me/photos/48x48/$value"]);
+
+/* 4. Firefox injects only into requests to the account's cloud */
+const platform = new PlatformFirefox();
+check("firefox listens on all clouds", on_headers[0].filter.urls, [
+    PUBLIC + "/*",
+    US + "/*",
+]);
+const account = new Account({ username: "a@x" });
+platform.update_request_handlers(
+    true,
+    null,
+    {
+        acquirePrtSsoCookie: async () => ({
+            cookieName: "c",
+            cookieContent: "t",
+        }),
+    },
+    () => ({ active: true, account }),
+);
+const SIGNIN = "/common/oauth2/v2.0/authorize";
+for (const [cloud, origin, want] of [
+    [PUBLIC, PUBLIC, true],
+    [PUBLIC, US, false],
+    [US, US, true],
+    [US, PUBLIC, false],
+    [null, PUBLIC, false],
+]) {
+    account.sso_url = cloud;
+    const { requestHeaders } = await on_headers[0].fn({
+        url: origin + SIGNIN,
+        requestHeaders: [],
+    });
+    check(`inject ${cloud} -> ${origin}`, requestHeaders.length > 0, want);
+}
+
+/* 5. host permission of the US Government cloud is optional */
+await platform.update_host_permissions();
+check("US not permitted", platform.is_sso_url_permitted(US), false);
+granted.push(US + "/*");
+await platform.update_host_permissions();
+check("US permitted", platform.is_sso_url_permitted(US), true);
 
 console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURE(S)`);
 process.exit(failures === 0 ? 0 : 1);
