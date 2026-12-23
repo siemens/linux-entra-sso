@@ -63,6 +63,9 @@ Example: `/etc/chromium/policies/managed/policies.json`
 }
 ```
 
+For accounts of the US Government cloud (GCC High, DoD), also allow
+`https://login.microsoftonline.us`.
+
 Chrome Update (`chrome-update.xml`) file:
 
 ```xml
