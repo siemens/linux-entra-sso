@@ -458,7 +458,17 @@ export class AccountManager {
         return failed;
     }
 
+    /*
+     * Get a Graph API token for the account. The token is issued for the
+     * Graph API of the account's cloud, so the cloud is discovered first.
+     *
+     * @returns the token, or null if none could be acquired
+     */
     async getToken(broker, account) {
+        if (!account.graphUrl()) {
+            await this.resolveSsoUrls();
+            if (!account.graphUrl()) return null;
+        }
         if (Date.now() + TOKEN_MIN_VALIDITY_MS < account.access_token_exp) {
             return account.access_token;
         }
@@ -479,7 +489,9 @@ export class AccountManager {
 
     async #acquireToken(broker, account) {
         try {
-            const graph_token = await broker.acquireTokenSilently(account);
+            const graph_token = await broker.acquireTokenSilently(account, [
+                account.graphUrl() + "/.default",
+            ]);
             log.info("API token acquired for " + account.username());
             account.access_token = graph_token.accessToken;
             account.access_token_exp = graph_token.expiresOn;
@@ -506,7 +518,7 @@ export class AccountManager {
         const graph_token = await this.getToken(broker, account);
         if (!graph_token) return;
         const response = await fetch(
-            "https://graph.microsoft.com/v1.0/me/photos/48x48/$value",
+            account.graphUrl() + "/v1.0/me/photos/48x48/$value",
             {
                 headers: {
                     Accept: "image/jpeg",

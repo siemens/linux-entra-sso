@@ -117,5 +117,26 @@ await am.loadAccounts({
 });
 check("moved tenant: rediscovered", am.hasUnresolvedSsoUrls(), true);
 
+/* 3. Graph API of the account's cloud */
+const scopes = [];
+const graph = [];
+const real_fetch = globalThis.fetch;
+globalThis.fetch = async (url, options) => {
+    if (url.includes("/.well-known/")) return fetcher(url, options);
+    graph.push(url);
+    return { ok: false, status: 404 };
+};
+am = new AccountManager({ isEnabled: () => true });
+await am.loadAccounts({
+    ...broker("us", "unknown"),
+    async acquireTokenSilently(_account, s) {
+        scopes.push(s);
+        return { accessToken: "t", expiresOn: Date.now() + 3600 * 1000 };
+    },
+});
+globalThis.fetch = real_fetch;
+check("Graph token scope", scopes, [[US_GRAPH + "/.default"]]);
+check("Graph request", graph, [US_GRAPH + "/v1.0/me/photos/48x48/$value"]);
+
 console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURE(S)`);
 process.exit(failures === 0 ? 0 : 1);

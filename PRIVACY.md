@@ -20,7 +20,8 @@ To fulfill its purpose, the extension interfaces with the following services:
 
 To show data about the currently logged in user (e.g. the profile picture in
 the app icon) and the device (display name and compliance state), we request an
-access token for the `graph.microsoft.com` API.
+access token for the Graph API of the account's cloud (`graph.microsoft.com`, or
+`graph.microsoft.us` / `dod-graph.microsoft.us` for the US Government cloud).
 The token is acquired from the locally running broker.
 
 Both queries can be disabled independently via the `loadProfilePicture` and
