@@ -50,6 +50,7 @@ COMMON_INPUT_FILES= \
 	src/app-state.js \
 	src/background.js \
 	src/broker.js \
+	src/cloud.js \
 	src/device.js \
 	src/platform.js \
 	src/policy.js \

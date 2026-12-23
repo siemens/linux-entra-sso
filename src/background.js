@@ -256,6 +256,26 @@ async function bootstrap_from_broker() {
         );
     }
     notify_state_change();
+    await resolve_sso_urls();
+}
+
+/*
+ * Discover the cloud (authorization endpoint) of accounts that do not have
+ * one yet. SSO stays off for an account until its cloud is known.
+ */
+async function resolve_sso_urls() {
+    if (!accountManager.hasUnresolvedSsoUrls()) return;
+    const failed = await accountManager.resolveSsoUrls();
+    accountManager.persist();
+    report_status(
+        "cloud",
+        failed.length
+            ? "Failed to determine the sign-in endpoint of " +
+                  failed.map((a) => a.username()).join(", ")
+            : null,
+        true,
+    );
+    notify_state_change();
 }
 
 async function on_storage_changed(_changes, areaName) {
@@ -317,6 +337,8 @@ function on_startup() {
                 resolve_injection,
             );
             notify_state_change();
+            /* e.g. accounts cached by a version without cloud discovery */
+            resolve_sso_urls();
             return;
         }
         app_state.restored();
@@ -335,6 +357,9 @@ function on_startup() {
         if (app_state.may_bootstrap()) {
             broker.connect();
             bootstrap_from_broker();
+        } else if (app_state.is_restored()) {
+            /* retry accounts whose cloud could not be determined */
+            resolve_sso_urls();
         }
         notify_state_change(true);
     });
