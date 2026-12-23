@@ -42,5 +42,6 @@
         "webRequestBlocking",
         "storage"
     ],
-    "host_permissions": ["https://login.microsoftonline.com/*"]
+    "host_permissions": ["https://login.microsoftonline.com/*"],
+    "optional_host_permissions": ["https://login.microsoftonline.us/*"]
 }
